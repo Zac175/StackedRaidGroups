@@ -1,6 +1,15 @@
 Stacked Raid Groups - Changelog
 ===============================
 
+v1.1.7 (2026-12-04)
+- New option "Rows stack: Upward" (in /srg under Group grid, or
+  /srg stack up): the first row (Groups 1-4) stays where your raid
+  frames are placed and the next rows go above it - Groups 5-8 on
+  top of Groups 1-4. A raid of 20 or fewer sits in the same spot as
+  always, and a bigger one grows up, not down into what is under it.
+- Downward is still the default: nothing changes unless you pick
+  Upward.
+
 v1.1.6 (2026-11-27)
 - The website has a new address: zacaddons.com. /srg report,
   /srg suggest, /srg site and the two buttons in the options window

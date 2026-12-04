@@ -1,5 +1,5 @@
 ===============================================================================
- Stacked Raid Groups                                                  v1.1.6
+ Stacked Raid Groups                                                  v1.1.7
 ===============================================================================
 
 Stack the new raid frames' groups into rows - e.g. Groups 5-8 directly
@@ -104,6 +104,12 @@ highlight).
 -------------------------------------------------------------------------------
 Group grid:
   * Groups per row (1-8)   * Horizontal gap   * Vertical gap
+  * Rows stack: Downward (the first row on top, the next rows under it)
+    or Upward (the first row stays where your raid frames are placed and
+    the next rows go above it - Groups 5-8 on top of Groups 1-4). With
+    Upward a raid of 20 or fewer sits in the same spot as always and a
+    bigger one grows up, not down into what is under it. In Edit Mode
+    the raid frame box then marks the first row.
 
 Main Tank / Assist frames and Pet frames (each independent):
   * Position vs the grid: Top / Bottom / Left / Right
@@ -122,6 +128,7 @@ they stack automatically instead of overlapping.
 /srg                       open the options window
 /srg rows <1-8>            groups per row
 /srg fill rows|columns     Groups 1-4 on top, or 1,3,5,7 on top
+/srg stack down|up         next rows under the first row, or above it
 /srg xgap <n> | ygap <n>   spacing between frames
 /srg empties hide|keep     hide empty groups or reserve their slot
 /srg tanks top|bottom|left|right    tank section position

@@ -1,5 +1,5 @@
 --[[---------------------------------------------------------------------------
-	StackedRaidGroups  v1.1.6
+	StackedRaidGroups  v1.1.7
 
 	Wraps the new (Edit Mode / patch 1.15.9, 2.5.6 and WoW Forever) raid frames' separate groups
 	into rows, e.g. Groups 1-4 on the first row with Groups 5-8 stacked
@@ -11,6 +11,10 @@
 
 	/srg          -> open the options window
 	/srg help     -> list chat commands
+
+	v1.1.7
+	- New option "Rows stack: Upward": the first row (Groups 1-4) stays
+	  where the raid frames are placed and the next rows go above it.
 
 	v1.1.6
 	- The website has a new address: zacaddons.com.
@@ -56,7 +60,7 @@
 -----------------------------------------------------------------------------]]
 
 local PREFIX = "|cff33ff99StackedRaidGroups|r: "
-local VERSION = "1.1.6"
+local VERSION = "1.1.7"
 
 local POSITIONS = { "TOP", "BOTTOM", "LEFT", "RIGHT" }
 local POSITION_LABELS = { TOP = "Top", BOTTOM = "Bottom", LEFT = "Left", RIGHT = "Right" }
@@ -72,6 +76,7 @@ local defaults = {
 	loginMessage = true,
 	combatGuard = true,
 	fillOrder = "rows", -- "rows" (1-4 on top) or "columns" (1,3,5,7 on top)
+	stackDir = "down",  -- "down" (later rows under the first) or "up" (above it)
 	tanks = { position = "TOP",    gap = 6, perLine = 4, offsetX = 0, offsetY = 0,
 		showTargets = true },
 	pets  = { position = "BOTTOM", gap = 6, perLine = 4, offsetX = 0, offsetY = 0 },
@@ -385,6 +390,33 @@ local function MeasureFlaggedBlock(cells, perLine, vertical, xGap, yGap)
 	return block
 end
 
+-- "Rows stack upward": turns a block of horizontal rows upside down, row by
+-- row - the first row ends up at the bottom, the last on top - keeping each
+-- row's own height and the frames top-aligned inside their row. Returns the
+-- new top of the first row and that row's height (the row that stays put).
+local function FlipRows(block, yGap)
+	local tops, seen = {}, {}
+	for _, p in ipairs(block.placements) do
+		if not seen[p.y] then
+			seen[p.y] = true
+			tops[#tops + 1] = p.y
+		end
+	end
+	if #tops < 2 then return 0, block.height end
+	table.sort(tops)
+	local newTop, cursor, firstH = {}, 0, 0
+	for i = #tops, 1, -1 do
+		local h = ((tops[i + 1] and (tops[i + 1] - yGap)) or block.height) - tops[i]
+		newTop[tops[i]] = cursor
+		if i == 1 then firstH = h end
+		cursor = cursor + h + yGap
+	end
+	for _, p in ipairs(block.placements) do
+		p.y = newTop[p.y]
+	end
+	return newTop[tops[1]], firstH
+end
+
 -- Where does a side-section start, relative to the grid's top-left?
 -- `occupied` tracks how much space earlier sections already took on each side,
 -- so tanks and pets can share a side without overlapping.
@@ -579,6 +611,24 @@ local function RestackNow()
 
 	local grid = MeasureBlock(activeGroups, layoutPerRow, false, xGap, yGap)
 
+	-- Rows stack upward: the first row (Groups 1-4) stays exactly where the
+	-- raid frames are placed, and every further row goes ABOVE it - so a
+	-- 40-man raid grows away from whatever sits under the frames (chat, the
+	-- player frame), and a 5-20 player raid is where it always is.
+	-- The whole layout (grid, tank and pet sections, parked frames) is
+	-- worked out as usual with the rows turned upside down, then lifted by
+	-- shiftY so the first row lands on the spot. The container's own box
+	-- (what Edit Mode shows and moves) is kept at that first row's size:
+	-- it does not change when rows come and go, so however the game has it
+	-- anchored, the first row never moves.
+	local shiftY = 0
+	local boxW, boxH = grid.width, grid.height
+	if db.stackDir == "up" then
+		local firstTop, firstH = FlipRows(grid, yGap)
+		shiftY = -firstTop
+		boxH = firstH
+	end
+
 	local occupied = {}
 	local tankBlock, tankX, tankY
 	if #flagged > 0 then
@@ -628,16 +678,16 @@ local function RestackNow()
 	end
 
 	local sections = {
-		{ block = grid,       ox = 0,     oy = 0,     frames = activeGroups, isGrid = true },
+		{ block = grid,       ox = 0,     oy = shiftY, frames = activeGroups, isGrid = true },
 	}
 	if tankBlock then
-		sections[#sections + 1] = { block = tankBlock, ox = tankX, oy = tankY, frames = flagged }
+		sections[#sections + 1] = { block = tankBlock, ox = tankX, oy = tankY + shiftY, frames = flagged }
 	end
 	if petBlock then
-		sections[#sections + 1] = { block = petBlock, ox = petX, oy = petY, frames = pets }
+		sections[#sections + 1] = { block = petBlock, ox = petX, oy = petY + shiftY, frames = pets }
 	end
 	if emptyBlock then
-		sections[#sections + 1] = { block = emptyBlock, ox = 0, oy = 0, frames = parkedFrames }
+		sections[#sections + 1] = { block = emptyBlock, ox = 0, oy = shiftY, frames = parkedFrames }
 	end
 
 	local touchable = {}
@@ -671,7 +721,7 @@ local function RestackNow()
 	-- broken layout in, so healers instantly know it's the known limitation
 	-- and that the game's default row applies until combat ends.
 	if gridDeferred and db.combatNotice ~= false and not noticeShownThisCombat
-		and BlockNeedsMove(relTo, grid, 0, 0) then
+		and BlockNeedsMove(relTo, grid, 0, shiftY) then
 		noticeShownThisCombat = true
 		print(PREFIX .. "the game locked the raid frame layout for this fight"
 			.. " (roster changed in combat). Default row until combat ends,"
@@ -691,7 +741,7 @@ local function RestackNow()
 	if db.resizeContainer ~= false and not inCombat
 		and grid.width > 0 and grid.height > 0 then
 		local cw, ch = Plain(container:GetSize())
-		needResize = math.abs(cw - grid.width) > 0.5 or math.abs(ch - grid.height) > 0.5
+		needResize = math.abs(cw - boxW) > 0.5 or math.abs(ch - boxH) > 0.5
 	end
 
 	local needMove = false
@@ -708,7 +758,7 @@ local function RestackNow()
 		local plan = { relTo = relTo }
 		if db.resizeContainer ~= false and not inCombat
 			and grid.width > 0 and grid.height > 0 then
-			plan.width, plan.height = grid.width, grid.height
+			plan.width, plan.height = boxW, boxH
 		end
 		for _, sec in ipairs(secs) do
 			for _, p in ipairs(sec.block.placements) do
@@ -740,7 +790,7 @@ local function RestackNow()
 	-- resizing it inside a combat-time update can re-enter Blizzard's layout
 	-- code in a state where it is blocked from showing member frames).
 	if needResize then
-		pcall(container.SetSize, container, grid.width, grid.height)
+		pcall(container.SetSize, container, boxW, boxH)
 	end
 	if not inCombat then
 		-- Track Edit Mode positioning: pin the screen anchor to the
@@ -1231,7 +1281,7 @@ local function CreateOptionsUI()
 
 	local f = CreateFrame("Frame", "StackedRaidGroupsOptions", UIParent,
 		"BasicFrameTemplateWithInset")
-	f:SetSize(650, 468)
+	f:SetSize(650, 494)
 	f:SetPoint("CENTER")
 	f:SetMovable(true)
 	f:EnableMouse(true)
@@ -1263,6 +1313,18 @@ local function CreateOptionsUI()
 		{ rows = "Rows (1-4 top)", columns = "Cols (1,3,5,7)" },
 		function() return db.fillOrder or "rows" end,
 		function(v) db.fillOrder = v end); y = y - 26
+	AddCycle(f, L, "Rows stack", y, { "down", "up" },
+		{ down = "Downward", up = "Upward" },
+		function() return (db.stackDir == "up") and "up" or "down" end,
+		function(v) db.stackDir = v end,
+		"Downward: the first row (Groups 1-4) is on top and the next rows"
+		.. " go under it."
+		.. "|n|nUpward: the first row stays where your raid frames are placed"
+		.. " and the next rows go above it - Groups 5-8 on top of Groups 1-4."
+		.. " A raid of 20 or fewer sits in the same spot as always, and a"
+		.. " bigger one grows up instead of down into what is under it."
+		.. "|n|nIn Edit Mode the raid frame box marks the first row."
+		.. "|n|n/srg stack up  or  /srg stack down"); y = y - 26
 	AddNumberBox(f, L, "Horizontal gap", y,
 		function() return db.xGap end, function(v) db.xGap = v end); y = y - 24
 	AddNumberBox(f, L, "Vertical gap", y,
@@ -1568,6 +1630,7 @@ local function PrintHelp()
 	print(PREFIX .. "commands ( /srg with nothing opens the options window ):")
 	print("  /srg rows <1-8>            - groups per row")
 	print("  /srg fill rows|columns     - Groups 1-4 on top, or 1,3,5,7 on top")
+	print("  /srg stack down|up         - next rows under the first row, or above it (5-8 on top of 1-4)")
 	print("  /srg xgap <n> | ygap <n>   - spacing between frames")
 	print("  /srg empties hide|keep     - hide empty groups or keep their slot")
 	print("  /srg tanks top|bottom|left|right   - tank section position")
@@ -1608,6 +1671,13 @@ SlashCmdList["STACKEDRAIDGROUPS"] = function(msg)
 		print(PREFIX .. "fill order: " .. (a == "rows"
 			and "rows (Groups 1-4 on top)"
 			or "columns (Groups 1,3,5,7 on top)") .. ".")
+		QueueRestack()
+	elseif cmd == "stack" and (a == "up" or a == "down") then
+		db.stackDir = a
+		print(PREFIX .. "rows stack " .. (a == "up"
+			and "upward (the first row stays put, the next rows go above it)"
+			or "downward (the next rows go under the first)") .. ".")
+		if optionsFrame and optionsFrame:IsShown() then RefreshUI() end
 		QueueRestack()
 	elseif cmd == "tanks" or cmd == "pets" then
 		local cfg = (cmd == "tanks") and db.tanks or db.pets
@@ -1789,6 +1859,7 @@ SlashCmdList["STACKEDRAIDGROUPS"] = function(msg)
 		print("  settings: " .. (db.groupsPerRow or 4) .. "/row"
 			.. (db.rowsCustomized and " (user set)"
 				or (db.autoRowsDone and " (auto)" or " (default)"))
+			.. ", rows stack " .. ((db.stackDir == "up") and "up" or "down")
 			.. ", tanks " .. tostring(db.tanks.position)
 			.. ", pets " .. tostring(db.pets.position))
 		print("  watchdog: " .. (lastPlan and "active" or "suspended")
