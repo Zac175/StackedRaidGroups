@@ -1,5 +1,5 @@
 --[[---------------------------------------------------------------------------
-	StackedRaidGroups  v1.1.7
+	StackedRaidGroups  v1.1.8
 
 	Wraps the new (Edit Mode / patch 1.15.9, 2.5.6 and WoW Forever) raid frames' separate groups
 	into rows, e.g. Groups 1-4 on the first row with Groups 5-8 stacked
@@ -11,6 +11,10 @@
 
 	/srg          -> open the options window
 	/srg help     -> list chat commands
+
+	v1.1.8
+	- Raid-style party frames: the party's pets follow the Pet frames
+	  settings too, instead of always sitting under the party.
 
 	v1.1.7
 	- New option "Rows stack: Upward": the first row (Groups 1-4) stays
@@ -60,7 +64,7 @@
 -----------------------------------------------------------------------------]]
 
 local PREFIX = "|cff33ff99StackedRaidGroups|r: "
-local VERSION = "1.1.7"
+local VERSION = "1.1.8"
 
 local POSITIONS = { "TOP", "BOTTOM", "LEFT", "RIGHT" }
 local POSITION_LABELS = { TOP = "Top", BOTTOM = "Bottom", LEFT = "Left", RIGHT = "Right" }
@@ -842,17 +846,137 @@ local function RestackNow()
 	isRestacking = false
 end
 
+-------------------------------------------------------------------------------
+-- Raid-style party frames (Edit Mode > Party Frames > "Use Raid-Style Party
+-- Frames"): the party is one frame of its own, CompactPartyFrame, not the
+-- raid container, and the game puts the party's pets under its members in
+-- that same frame whatever the pet settings say. This pass puts them where
+-- the Pet frames settings say, beside the members as the raid's pets are,
+-- and (with Container resizing on) fits the frame's box to the members.
+-- The pet frames are secure buttons: never moved in combat (they wait for
+-- its end, like the raid's pets).
+
+local placingParty = false   -- our own SetPoint / SetSize below, not the game's
+local partyPad               -- room the party frame leaves right of / under its unit frames
+local partyHooked = {}       -- [frame] = true: its re-layouts call us back
+
+-- the party frame's shown unit frames: members, pets (in the order the
+-- game has them on screen)
+local function PartyFrames()
+	local pf = _G.CompactPartyFrame
+	if not (pf and pf:IsShown()) then return nil end
+	local members, pets = {}, {}
+	-- (the unit frames, and one level down in case they sit in a holder of
+	-- their own)
+	local function Scan(parent, depth)
+		for _, child in ipairs({ parent:GetChildren() }) do
+			if child:IsShown() then
+				local u = child.unit
+				if type(u) ~= "string" and child.GetAttribute then u = child:GetAttribute("unit") end
+				if type(u) == "string" and u ~= "" then
+					if u:find("pet", 1, true) then pets[#pets + 1] = child else members[#members + 1] = child end
+				elseif depth < 2 then
+					Scan(child, depth + 1)
+				end
+			end
+		end
+	end
+	Scan(pf, 1)
+	return pf, members, pets
+end
+
+-- a list of frames' box, from the party frame's top-left (x right, y down)
+local function PartyRect(pf, list)
+	local L, T = Plain(pf:GetLeft(), pf:GetTop())
+	if not (L and T) then return nil end
+	local x0, y0, x1, y1
+	for _, fr in ipairs(list) do
+		local l, t, r, b = Plain(fr:GetLeft(), fr:GetTop(), fr:GetRight(), fr:GetBottom())
+		if l and t and r and b then
+			x0 = math.min(x0 or (l - L), l - L)
+			y0 = math.min(y0 or (T - t), T - t)
+			x1 = math.max(x1 or (r - L), r - L)
+			y1 = math.max(y1 or (T - b), T - b)
+		end
+	end
+	return x0, y0, x1, y1
+end
+
+local function HookParty(fr, isPet)
+	if partyHooked[fr] then return end
+	partyHooked[fr] = true
+	local function Again()
+		if not placingParty then QueueRestack() end
+	end
+	if isPet then
+		-- the game re-anchoring a pet is the game laying the party out again
+		hooksecurefunc(fr, "SetPoint", Again)
+	else
+		fr:HookScript("OnSizeChanged", Again)
+		fr:HookScript("OnShow", Again)
+	end
+end
+
+local function PartyPetsNow()
+	if not db then return end
+	local pf, members, pets = PartyFrames()
+	if not pf or #members == 0 then return end
+	HookParty(pf, false)
+	for _, fr in ipairs(pets) do HookParty(fr, true) end
+	if #pets == 0 then return end
+	if InCombatLockdown() then
+		pendingUpdate = true
+		return
+	end
+	local mx0, my0, mx1, my1 = PartyRect(pf, members)
+	if not mx0 then return end
+	local W, H = Plain(pf:GetSize())
+
+	local cfg = db.pets
+	local vertical = (cfg.position == "LEFT" or cfg.position == "RIGHT")
+	local xGap, yGap = db.xGap or 2, db.yGap or 2
+	local block = MeasureBlock(pets, cfg.perLine, vertical, xGap, yGap)
+	local px, py = SectionOrigin(cfg, block.width, block.height,
+		{ width = mx1 - mx0, height = my1 - my0 }, {})
+	local ox, oy = mx0 + px, my0 + py
+	if BlockNeedsMove(pf, block, ox, oy) then
+		-- Pets inside the frame's box are where the game put them: its own
+		-- layout, so the room it leaves round its unit frames is read now.
+		local px0, py0, px1, py1 = PartyRect(pf, pets)
+		if px0 and px0 >= -0.5 and py0 >= -0.5 and px1 <= W + 0.5 and py1 <= H + 0.5 then
+			local _, _, ax1, ay1 = PartyRect(pf, members)
+			ax1, ay1 = math.max(ax1, px1), math.max(ay1, py1)
+			partyPad = { r = math.max(0, W - ax1), b = math.max(0, H - ay1) }
+		end
+		placingParty = true
+		ApplyBlock(pf, block, ox, oy)
+		placingParty = false
+	end
+
+	-- The box round the members only, the pets beside it (as the raid's
+	-- container). Only an edge the frame is not anchored by moves: a width
+	-- change where it hangs from its left, a height change where it hangs
+	-- from its top.
+	if db.resizeContainer and partyPad and Plain(pf:GetNumPoints()) == 1 then
+		local point = Plain(pf:GetPoint(1))
+		local w, h = W, H
+		if type(point) == "string" and point:find("LEFT", 1, true) then w = mx1 + partyPad.r end
+		if type(point) == "string" and point:find("TOP", 1, true) then h = my1 + partyPad.b end
+		if math.abs(w - W) > 0.5 or math.abs(h - H) > 0.5 then
+			placingParty = true
+			pf:SetSize(w, h)
+			placingParty = false
+		end
+	end
+end
+
 -- Every pass goes through here. A pass that cannot finish - the game hid a
 -- value from us, or anything unforeseen in a client build this was not
 -- written against - must not throw out of Blizzard's layout hook, and must
 -- not be retried by the watchdog several times a second. It is dropped,
 -- remembered for /srg status, announced once, and the layout is tried again
 -- at the next roster change, Edit Mode change or combat end.
-local function Restack()
-	local ok, err = pcall(RestackNow)
-	if ok then return end
-	isRestacking = false
-	lastPlan = nil -- nothing for the watchdog to police until a pass lands
+local function Failed(err)
 	if err == HIDDEN then
 		hiddenPasses = hiddenPasses + 1
 		pendingUpdate = true
@@ -864,6 +988,21 @@ local function Restack()
 		print(PREFIX .. "a layout pass failed and was skipped (the raid frames"
 			.. " keep the game's own layout until the next one works)."
 			.. " /srg status shows the error - please report it.")
+	end
+end
+
+local function Restack()
+	local ok, err = pcall(RestackNow)
+	if not ok then
+		isRestacking = false
+		lastPlan = nil -- nothing for the watchdog to police until a pass lands
+		Failed(err)
+	end
+	-- (the raid-style party frame: a pass of its own)
+	local okP, errP = pcall(PartyPetsNow)
+	if not okP then
+		placingParty = false
+		Failed(errP)
 	end
 end
 
@@ -1466,6 +1605,8 @@ ev:RegisterEvent("GROUP_ROSTER_UPDATE")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:RegisterEvent("PLAYER_REGEN_DISABLED")
 ev:RegisterEvent("ADDON_LOADED")
+-- (a pet summoned or dismissed in a party: the raid-style party frame's pets)
+ev:RegisterEvent("UNIT_PET")
 
 ev:SetScript("OnEvent", function(_, event, arg1)
 	if event == "PLAYER_LOGIN" then
@@ -1510,6 +1651,8 @@ ev:SetScript("OnEvent", function(_, event, arg1)
 			end
 		end
 		QueueRestack()
+	elseif event == "UNIT_PET" then
+		if not InCombatLockdown() and not IsInRaid() then QueueRestack() end
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		GuardArm()
 	elseif event == "PLAYER_REGEN_ENABLED" then

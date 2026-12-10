@@ -1,6 +1,14 @@
 Stacked Raid Groups - Changelog
 ===============================
 
+v1.1.8 (2026-12-09)
+- Raid-style party frames (Edit Mode, Party Frames, "Use Raid-Style
+  Party Frames"): the party's pets now go where the Pet frames
+  settings say - top, bottom, left or right of the party, with your
+  gap, frames per line and offsets - instead of always sitting under
+  the party. With "Container resizing" on, the party's box fits the
+  members and the pets sit beside it, as they do in a raid.
+
 v1.1.7 (2026-12-04)
 - New option "Rows stack: Upward" (in /srg under Group grid, or
   /srg stack up): the first row (Groups 1-4) stays where your raid
