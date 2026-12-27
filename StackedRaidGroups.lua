@@ -1,5 +1,5 @@
 --[[---------------------------------------------------------------------------
-	StackedRaidGroups  v1.1.8
+	StackedRaidGroups  v1.1.9
 
 	Wraps the new (Edit Mode / patch 1.15.9, 2.5.6 and WoW Forever) raid frames' separate groups
 	into rows, e.g. Groups 1-4 on the first row with Groups 5-8 stacked
@@ -11,6 +11,9 @@
 
 	/srg          -> open the options window
 	/srg help     -> list chat commands
+
+	v1.1.9
+	- The options window opens and closes with a smoother fade.
 
 	v1.1.8
 	- Raid-style party frames: the party's pets follow the Pet frames
@@ -64,7 +67,7 @@
 -----------------------------------------------------------------------------]]
 
 local PREFIX = "|cff33ff99StackedRaidGroups|r: "
-local VERSION = "1.1.8"
+local VERSION = "1.1.9"
 
 local POSITIONS = { "TOP", "BOTTOM", "LEFT", "RIGHT" }
 local POSITION_LABELS = { TOP = "Top", BOTTOM = "Bottom", LEFT = "Left", RIGHT = "Right" }
@@ -1590,9 +1593,43 @@ local function CreateOptionsUI()
 	return f
 end
 
+-- A window that has just been asked for comes up over a moment instead of
+-- all at once: shown at alpha 0, then to the alpha it had, a step on every
+-- drawn frame. One OnUpdate does every fade and runs only while one is
+-- under way.
+local fadeDriver
+local fading = {}
+local function FadeIn(frame, dur)
+	if not frame then return end
+	local r = fading[frame]
+	local to = r and r.to or frame:GetAlpha() or 1
+	if to <= 0 then to = 1 end
+	frame:SetAlpha(0)
+	frame:Show()
+	fading[frame] = { t0 = GetTime(), dur = dur or 0.3, to = to }
+	if not fadeDriver then
+		fadeDriver = CreateFrame("Frame")
+		fadeDriver:SetScript("OnUpdate", function(self)
+			local now, any = GetTime(), false
+			for f, rec in pairs(fading) do
+				local t = (now - rec.t0) / rec.dur
+				if t >= 1 or not f:IsShown() then
+					f:SetAlpha(rec.to)
+					fading[f] = nil
+				else
+					f:SetAlpha(rec.to * (1 - (1 - t) * (1 - t)))
+					any = true
+				end
+			end
+			if not any then self:Hide() end
+		end)
+	end
+	fadeDriver:Show()
+end
+
 local function ToggleOptions()
 	local f = CreateOptionsUI()
-	if f:IsShown() then f:Hide() else f:Show() end
+	if f:IsShown() then f:Hide() else FadeIn(f) end
 end
 
 -------------------------------------------------------------------------------
