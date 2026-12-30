@@ -1,6 +1,10 @@
 Stacked Raid Groups - Changelog
 ===============================
 
+v1.1.10 (2026-12-29)
+- The "loaded" line in chat shows once after an install or an update,
+  not at every login.
+
 v1.1.9 (2026-12-26)
 - The options window opens and closes with a smoother fade.
 

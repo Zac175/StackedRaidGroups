@@ -1,5 +1,5 @@
 --[[---------------------------------------------------------------------------
-	StackedRaidGroups  v1.1.9
+	StackedRaidGroups  v1.1.10
 
 	Wraps the new (Edit Mode / patch 1.15.9, 2.5.6 and WoW Forever) raid frames' separate groups
 	into rows, e.g. Groups 1-4 on the first row with Groups 5-8 stacked
@@ -11,6 +11,10 @@
 
 	/srg          -> open the options window
 	/srg help     -> list chat commands
+
+	v1.1.10
+	- The "loaded" line in chat shows once after an install or an update,
+	  not at every login.
 
 	v1.1.9
 	- The options window opens and closes with a smoother fade.
@@ -67,7 +71,7 @@
 -----------------------------------------------------------------------------]]
 
 local PREFIX = "|cff33ff99StackedRaidGroups|r: "
-local VERSION = "1.1.9"
+local VERSION = "1.1.10"
 
 local POSITIONS = { "TOP", "BOTTOM", "LEFT", "RIGHT" }
 local POSITION_LABELS = { TOP = "Top", BOTTOM = "Bottom", LEFT = "Left", RIGHT = "Right" }
@@ -1653,14 +1657,16 @@ ev:SetScript("OnEvent", function(_, event, arg1)
 		if not VALID_POSITION[db.tanks.position] then db.tanks.position = "TOP" end
 		if not VALID_POSITION[db.pets.position] then db.pets.position = "BOTTOM" end
 		TryHook()
-		if db.loginMessage ~= false then
-			print(PREFIX .. "v" .. VERSION .. " loaded. Type /srg for options.")
-		end
-		-- One-time note when the addon is installed or updated, so the
-		-- combat behavior is never a surprise (shown even with the login
-		-- message off, but only once per version).
+		-- The login lines, once per version: they print on the first login
+		-- after an install or an update, on any character of the account,
+		-- and stay out of the chat after that. The "loaded" line needs the
+		-- login message on; the note under it prints either way, so the
+		-- combat behavior is never a surprise.
 		if db.seenVersion ~= VERSION then
 			db.seenVersion = VERSION
+			if db.loginMessage ~= false then
+				print(PREFIX .. "v" .. VERSION .. " loaded. Type /srg for options.")
+			end
 			print(PREFIX .. "v" .. VERSION .. ": now also loads on WoW Forever,"
 				.. " as well as Classic Era (1.15.9) and Burning Crusade"
 				.. " Anniversary (2.5.6)."
